@@ -7,7 +7,7 @@ const { getAiRiskAssessment } = require("./services/aiRiskService");
 const { generateRecommendations } = require("./services/recommendationEngine");
 const { analyzeRisk } = require("./services/riskEngine");
 const { simulateIntervention, INTERVENTIONS } = require("./services/interventionSimulator");
-const { getHazardContext } = require("./services/hazardDataService");
+const { clearHazardCache, getHazardContext } = require("./services/hazardDataService");
 const { getNewsContext } = require("./services/newsService");
 const { getWeatherByCoordinates } = require("./services/weatherService");
 const { getApiKeyStatus, isTrustedLocalRequest, updateApiKeys } = require("./utils/apiKeySettings");
@@ -18,7 +18,7 @@ loadProjectEnv();
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const HOST = process.env.HOST || "127.0.0.1";
+const HOST = process.env.HOST || "0.0.0.0";
 const TRUST_PROXY_HOPS = Number(process.env.TRUST_PROXY_HOPS || 0);
 
 if (!Number.isInteger(TRUST_PROXY_HOPS) || TRUST_PROXY_HOPS < 0) {
@@ -85,6 +85,7 @@ app.post("/api/settings/api-keys", (req, res) => {
 
     try {
         updateApiKeys(req.body);
+        clearHazardCache();
         res.set("Cache-Control", "no-store");
         res.json({ success: true, data: getApiKeyStatus() });
     } catch (error) {

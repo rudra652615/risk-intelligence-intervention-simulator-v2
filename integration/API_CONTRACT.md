@@ -16,6 +16,8 @@ Missing external API data is not replaced with fake values. API-backed factors a
 
 Weather responses include `cacheStatus` (`miss` for a fresh upstream result, `hit` for a cached result). Successful results are cached in process memory for up to 10 minutes per exact coordinate pair. Open-Meteo rate limits are returned as HTTP 429 with a retry hint; wait before retrying.
 
+USGS earthquake, Open-Meteo flood, and NASA FIRMS hazard context is also cached in process memory for up to 10 minutes per exact coordinate pair and disaster type. Concurrent requests for the same hazard context share one set of upstream requests. Updating API keys clears the hazard cache.
+
 ## Daily Search Limit
 
 - `POST /api/risk/analyze` allows at most 15 requests per client IP per UTC calendar day. Attempts count even if analysis fails after reaching the route.

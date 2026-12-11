@@ -7,6 +7,10 @@ const EARTHQUAKE_RADIUS_KM = 300;
 const EARTHQUAKE_LOOKBACK_DAYS = 7;
 const FIRE_SEARCH_BOX_DEGREES = 0.5;
 const FLOOD_FORECAST_DAYS = 7;
+const HAZARD_CACHE_TTL_MS = 10 * 60 * 1000;
+const MAX_HAZARD_CACHE_ENTRIES = 250;
+const hazardCache = new Map();
+const pendingHazardRequests = new Map();
 
 async function getHazardContext(latitude, longitude, disasterType) {
     const validation = validateCoordinates(latitude, longitude);
@@ -17,13 +21,53 @@ async function getHazardContext(latitude, longitude, disasterType) {
         throw error;
     }
 
+    const cacheKey = `${validation.latitude},${validation.longitude}:${disasterType}`;
+    const cached = hazardCache.get(cacheKey);
+
+    if (cached && cached.expiresAt > Date.now()) {
+        return cached.context;
+    }
+
+    if (cached) {
+        hazardCache.delete(cacheKey);
+    }
+
+    const pendingRequest = pendingHazardRequests.get(cacheKey);
+
+    if (pendingRequest) {
+        return pendingRequest;
+    }
+
+    const request = fetchHazardContext(validation.latitude, validation.longitude, disasterType);
+    pendingHazardRequests.set(cacheKey, request);
+
+    try {
+        const context = await request;
+
+        if (pendingHazardRequests.get(cacheKey) === request) {
+            hazardCache.set(cacheKey, {
+                context,
+                expiresAt: Date.now() + HAZARD_CACHE_TTL_MS
+            });
+            trimHazardCache();
+        }
+
+        return context;
+    } finally {
+        if (pendingHazardRequests.get(cacheKey) === request) {
+            pendingHazardRequests.delete(cacheKey);
+        }
+    }
+}
+
+async function fetchHazardContext(latitude, longitude, disasterType) {
     const [earthquakes, fireHotspots, floodForecast] = await Promise.all([
-        getEarthquakeContext(validation.latitude, validation.longitude),
+        getEarthquakeContext(latitude, longitude),
         disasterType === "wildfire"
-            ? getFireHotspotContext(validation.latitude, validation.longitude)
+            ? getFireHotspotContext(latitude, longitude)
             : Promise.resolve(notChecked("NASA FIRMS is checked only for wildfire analysis.")),
         disasterType === "flood"
-            ? getFloodForecastContext(validation.latitude, validation.longitude)
+            ? getFloodForecastContext(latitude, longitude)
             : Promise.resolve(notChecked("Open-Meteo Flood API is checked only for flood analysis."))
     ]);
 
@@ -33,6 +77,17 @@ async function getHazardContext(latitude, longitude, disasterType) {
         floodForecast,
         generatedAt: new Date().toISOString()
     };
+}
+
+function trimHazardCache() {
+    while (hazardCache.size > MAX_HAZARD_CACHE_ENTRIES) {
+        hazardCache.delete(hazardCache.keys().next().value);
+    }
+}
+
+function clearHazardCache() {
+    hazardCache.clear();
+    pendingHazardRequests.clear();
 }
 
 async function getFloodForecastContext(latitude, longitude) {
@@ -382,5 +437,6 @@ module.exports = {
     getEarthquakeContext,
     getFireHotspotContext,
     getFloodForecastContext,
-    getHazardContext
+    getHazardContext,
+    clearHazardCache
 };
