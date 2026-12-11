@@ -403,7 +403,11 @@ async function analyzeRisk(latitude, longitude, source) {
         renderRawJson();
         setStatus("live", simulationFailed ? "Risk result ready; simulation unavailable" : "Backend risk result ready");
 
-        if (!simulationFailed) {
+        if (data.weather.cacheStatus === "stale") {
+            showInfo(`Open-Meteo is rate-limited, so this estimate uses saved weather from ${formatAge(data.weather.staleAgeSeconds)} ago. Treat the weather-based score as less current.`);
+        } else if (data.weather.cacheStatus === "unavailable") {
+            showInfo(`Risk estimate is ready, but Open-Meteo is unavailable: ${data.weather.message || "weather data could not be loaded"} Weather-based factors were excluded.`);
+        } else if (!simulationFailed) {
             showSuccess("Backend analyzed live data and selected risk factors successfully.");
         }
     } catch (error) {
@@ -513,7 +517,7 @@ function displayWeather(weather, hazardContext) {
     elements.dailyRainValue.textContent = formatMetric(weather.forecast && weather.forecast.dailyPrecipitation, "mm");
     elements.windValue.textContent = formatMetric(weather.windSpeed, "km/h");
     elements.gustValue.textContent = formatMetric(weather.windGusts, "km/h");
-    elements.weatherCodeValue.textContent = weather.weatherCode;
+    elements.weatherCodeValue.textContent = weather.weatherCode === null || weather.weatherCode === undefined ? "No data available" : weather.weatherCode;
     elements.coordinatesValue.textContent = `${roundNumber(weather.coordinates.latitude, 4)}, ${roundNumber(weather.coordinates.longitude, 4)}`;
     elements.earthquakeValue.textContent = earthquakes ? `${earthquakes.eventCount} within ${earthquakes.searchRadiusKm || 300} km` : "No data available";
     elements.magnitudeValue.textContent = earthquakes ? formatMetric(earthquakes.maxMagnitude, "Mw") : "No data available";
@@ -529,14 +533,17 @@ function displayApiDetails(weather, hazardContext, newsContext) {
     const news = newsContext || null;
 
     elements.sourceSummaryGrid.innerHTML = [
-        sourceCard("Open-Meteo Weather", "ok", weather.source, weather.sourceUrl),
+        sourceCard("Open-Meteo Weather", weather.cacheStatus === "stale" ? "stale" : weather.cacheStatus === "unavailable" ? "not_available" : "ok", weather.source, weather.sourceUrl),
         sourceCard("Open-Meteo Flood", floodForecast && floodForecast.status, floodForecast && floodForecast.source, floodForecast && floodForecast.sourceUrl),
         sourceCard("USGS Earthquake", earthquakes && earthquakes.status, earthquakes && earthquakes.source, earthquakes && earthquakes.sourceUrl),
         sourceCard("NASA FIRMS Fire", fireHotspots && fireHotspots.status, fireHotspots && fireHotspots.source, fireHotspots && fireHotspots.sourceUrl),
         sourceCard("GNews Articles", news && news.status, news && news.source, news && news.sourceUrl)
     ].join("");
 
-    const weatherCacheStatus = weather.cacheStatus === "hit" ? "cached result" : "live response";
+    const weatherCacheStatus = weather.cacheStatus === "stale"
+        ? `saved weather from ${formatAge(weather.staleAgeSeconds)} ago (rate-limit fallback)`
+        : weather.cacheStatus === "unavailable" ? "unavailable (rate-limited)"
+            : weather.cacheStatus === "hit" ? "cached result" : "live response";
     elements.weatherSourceStatus.textContent = `${weatherCacheStatus} | ${weather.source || "Open-Meteo"} | ${weather.timezone || "No timezone"}`;
     elements.floodSourceStatus.textContent = formatSourceStatus(floodForecast);
     elements.earthquakeSourceStatus.textContent = formatSourceStatus(earthquakes);
@@ -1114,6 +1121,20 @@ function formatDateTime(value) {
 
     const date = new Date(value);
     return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+function formatAge(seconds) {
+    const age = Math.max(0, Number(seconds) || 0);
+    if (age < 60) {
+        return `${age} seconds`;
+    }
+    if (age < 3600) {
+        return `${Math.floor(age / 60)} minutes`;
+    }
+    if (age < 86400) {
+        return `${Math.floor(age / 3600)} hours`;
+    }
+    return `${Math.floor(age / 86400)} days`;
 }
 
 function renderRawJson() {

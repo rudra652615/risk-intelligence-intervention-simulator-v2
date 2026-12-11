@@ -101,6 +101,44 @@ const floodRisk = analyzeRisk({
 
 assert(floodRisk.factors.some((factor) => factor.key === "riverDischargeForecast"));
 
+const unavailableWeatherRisk = analyzeRisk({
+    ...sharedLocalInputs,
+    disasterType: "flood",
+    weather: {
+        status: "unavailable",
+        cacheStatus: "unavailable",
+        temperature: null,
+        humidity: null,
+        precipitation: null,
+        rain: null,
+        windSpeed: null,
+        windGusts: null,
+        weatherCode: null,
+        forecast: {
+            dailyPrecipitation: null,
+            maxTemperature: null,
+            maxWindSpeed: null,
+            maxWindGusts: null,
+            weatherCode: null,
+            evapotranspiration: null
+        }
+    }
+});
+const weatherFactors = unavailableWeatherRisk.factors.filter((factor) => [
+    "rain",
+    "dailyPrecipitation",
+    "precipitationDeficit",
+    "windSpeed",
+    "windGusts",
+    "weatherCode",
+    "temperature",
+    "humidity",
+    "dryness"
+].includes(factor.key));
+assert(weatherFactors.length > 0);
+assert(weatherFactors.every((factor) => factor.dataStatus === "unavailable" && factor.contribution === 0));
+assert(unavailableWeatherRisk.dataQuality.some((note) => note.includes("weather data was unavailable")));
+
 const earthquakeRisk = analyzeRisk({
     ...sharedLocalInputs,
     disasterType: "earthquake",

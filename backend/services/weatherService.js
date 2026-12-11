@@ -2,6 +2,7 @@ const { validateCoordinates } = require("../utils/validation");
 
 const OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast";
 const WEATHER_CACHE_TTL_MS = 10 * 60 * 1000;
+const MAX_STALE_WEATHER_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_WEATHER_CACHE_ENTRIES = 250;
 const DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS = 300;
 const weatherCache = new Map();
@@ -51,15 +52,23 @@ async function getWeatherByCoordinates(latitude, longitude) {
         return { ...cached.weather, cacheStatus: "hit" };
     }
 
-    if (cached) {
+    if (cached && Date.now() - cached.fetchedAt > MAX_STALE_WEATHER_AGE_MS) {
         weatherCache.delete(cacheKey);
     }
 
     const pendingRequest = pendingWeatherRequests.get(cacheKey);
 
     if (pendingRequest) {
-        const weather = await pendingRequest;
-        return { ...weather, cacheStatus: "hit" };
+        try {
+            const weather = await pendingRequest;
+            return { ...weather, cacheStatus: "hit" };
+        } catch (error) {
+            const staleWeather = getStaleWeather(cached, error);
+            if (staleWeather) {
+                return staleWeather;
+            }
+            throw error;
+        }
     }
 
     const request = fetchWeather(params);
@@ -69,13 +78,38 @@ async function getWeatherByCoordinates(latitude, longitude) {
         const weather = await request;
         weatherCache.set(cacheKey, {
             weather,
+            fetchedAt: Date.now(),
             expiresAt: Date.now() + WEATHER_CACHE_TTL_MS
         });
         trimWeatherCache();
         return { ...weather, cacheStatus: "miss" };
+    } catch (error) {
+        const staleWeather = getStaleWeather(cached, error);
+        if (staleWeather) {
+            return staleWeather;
+        }
+        throw error;
     } finally {
         pendingWeatherRequests.delete(cacheKey);
     }
+}
+
+function getStaleWeather(cached, error) {
+    if (!cached || error.statusCode !== 429) {
+        return null;
+    }
+
+    const staleAgeMs = Date.now() - cached.fetchedAt;
+    if (staleAgeMs > MAX_STALE_WEATHER_AGE_MS) {
+        return null;
+    }
+
+    return {
+        ...cached.weather,
+        cacheStatus: "stale",
+        staleAgeSeconds: Math.floor(staleAgeMs / 1000),
+        staleReason: "Open-Meteo rate limit"
+    };
 }
 
 async function fetchWeather(params) {
@@ -142,10 +176,34 @@ async function fetchWeather(params) {
 }
 
 function createRateLimitError(retryAfterSeconds) {
-    const error = new Error(`Open-Meteo rate limit reached (HTTP 429). Try again in about ${retryAfterSeconds} seconds. Avoid repeated retries.`);
+    const error = new Error(`Open-Meteo is temporarily rate-limited. Try again in about ${formatRetryDelay(retryAfterSeconds)}.`);
     error.statusCode = 429;
     error.retryAfterSeconds = retryAfterSeconds;
     return error;
+}
+
+function formatRetryDelay(seconds) {
+    if (seconds < 60) {
+        return `${seconds} seconds`;
+    }
+
+    const totalMinutes = Math.ceil(seconds / 60);
+    if (totalMinutes < 60) {
+        const minutes = totalMinutes;
+        return `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+    }
+
+    const totalHours = Math.floor(totalMinutes / 60);
+    if (totalHours < 24) {
+        const minutes = totalMinutes % 60;
+        const hourLabel = `${totalHours} ${totalHours === 1 ? "hour" : "hours"}`;
+        return minutes ? `${hourLabel}, ${minutes} min` : hourLabel;
+    }
+
+    const days = Math.floor(totalHours / 24);
+    const hours = totalHours % 24;
+    const dayLabel = `${days} ${days === 1 ? "day" : "days"}`;
+    return hours ? `${dayLabel}, ${hours} hr` : dayLabel;
 }
 
 function getRetryAfterSeconds(value) {

@@ -442,7 +442,8 @@ h2 {
 
 .status-text-not_checked,
 .status-text-not_configured,
-.status-text-not_available {
+.status-text-not_available,
+.status-text-stale {
     color: var(--amber);
 }
 

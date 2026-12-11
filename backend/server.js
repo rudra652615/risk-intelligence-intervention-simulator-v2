@@ -18,7 +18,7 @@ loadProjectEnv();
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const HOST = process.env.HOST || "0.0.0.0";
+const HOST = process.env.HOST || (process.env.RENDER ? "0.0.0.0" : "127.0.0.1");
 const TRUST_PROXY_HOPS = Number(process.env.TRUST_PROXY_HOPS || 0);
 
 if (!Number.isInteger(TRUST_PROXY_HOPS) || TRUST_PROXY_HOPS < 0) {
@@ -166,7 +166,15 @@ app.post("/api/risk/analyze", enforceDailySearchLimit, async (req, res, next) =>
                 });
             }
 
-            weather = await getWeatherByCoordinates(validation.latitude, validation.longitude);
+            try {
+                weather = await getWeatherByCoordinates(validation.latitude, validation.longitude);
+            } catch (error) {
+                if (error.statusCode !== 429) {
+                    throw error;
+                }
+
+                weather = createUnavailableWeather(validation.latitude, validation.longitude, error.message);
+            }
             hazardContext = await getHazardContext(validation.latitude, validation.longitude, input.disasterType);
         }
 
@@ -311,4 +319,35 @@ function setDailySearchHeaders(res, status) {
     res.set("X-Daily-Search-Used", String(status.used));
     res.set("X-Daily-Search-Remaining", String(status.remaining));
     res.set("X-Daily-Search-Reset", String(Math.floor(Date.parse(status.resetAt) / 1000)));
+}
+
+function createUnavailableWeather(latitude, longitude, message) {
+    return {
+        status: "unavailable",
+        cacheStatus: "unavailable",
+        temperature: null,
+        humidity: null,
+        precipitation: null,
+        rain: null,
+        windSpeed: null,
+        windGusts: null,
+        weatherCode: null,
+        updateTime: null,
+        timezone: null,
+        forecast: {
+            todayPrecipitation: null,
+            dailyPrecipitation: null,
+            maxTemperature: null,
+            maxWindSpeed: null,
+            maxWindGusts: null,
+            maxUvIndex: null,
+            evapotranspiration: null,
+            weatherCode: null,
+            days: []
+        },
+        coordinates: { latitude, longitude },
+        source: "Open-Meteo Forecast API",
+        sourceUrl: "https://open-meteo.com/",
+        message
+    };
 }

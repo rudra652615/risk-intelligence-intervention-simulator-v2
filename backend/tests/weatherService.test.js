@@ -77,8 +77,8 @@ async function run() {
             getWeatherByCoordinates(14.68023, 47.90234),
             (error) => error.statusCode === 429
                 && error.retryAfterSeconds === 60
-                && error.message.includes("rate limit")
-                && error.message.includes("60 seconds")
+                && error.message.includes("rate-limited")
+                && error.message.includes("1 minute")
         );
 
         await assert.rejects(
@@ -86,6 +86,45 @@ async function run() {
             (error) => error.statusCode === 429 && error.retryAfterSeconds >= 59
         );
         assert.strictEqual(rateLimitedRequestCount, 1, "upstream cooldown should prevent repeated 429 requests");
+
+        const originalNow = Date.now;
+        let testNow = originalNow() + 2 * 60 * 1000;
+        Date.now = () => testNow;
+
+        try {
+            let staleWeatherRequestCount = 0;
+            global.fetch = async () => {
+                staleWeatherRequestCount += 1;
+                return createWeatherResponse();
+            };
+
+            const freshWeather = await getWeatherByCoordinates(16.80245, 49.12456);
+            assert.strictEqual(freshWeather.cacheStatus, "miss");
+
+            testNow += 11 * 60 * 1000;
+            global.fetch = async () => {
+                staleWeatherRequestCount += 1;
+                return {
+                    ok: false,
+                    status: 429,
+                    headers: { get: (name) => name === "retry-after" ? "60" : null }
+                };
+            };
+
+            const staleWeather = await getWeatherByCoordinates(16.80245, 49.12456);
+            assert.strictEqual(staleWeather.cacheStatus, "stale");
+            assert.strictEqual(staleWeather.staleAgeSeconds, 11 * 60);
+            assert.strictEqual(staleWeather.staleReason, "Open-Meteo rate limit");
+            assert.strictEqual(staleWeatherRequestCount, 2);
+
+            testNow += 8 * 24 * 60 * 60 * 1000;
+            await assert.rejects(
+                getWeatherByCoordinates(16.80245, 49.12456),
+                (error) => error.statusCode === 429
+            );
+        } finally {
+            Date.now = originalNow;
+        }
     } finally {
         global.fetch = originalFetch;
     }

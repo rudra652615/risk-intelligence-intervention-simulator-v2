@@ -27,7 +27,7 @@ function analyzeRisk(rawInput) {
         factors,
         majorContributors,
         explanation: buildExplanation(profile.label, level, majorContributors),
-        dataQuality: buildDataQuality(hazardContext, input.disasterType),
+        dataQuality: buildDataQuality(hazardContext, input.disasterType, weather.available),
         ruleVersion: "CASCADE-NET-RUDRA-PROTOTYPE-v2",
         note: "Prototype decision-support score only. Not an official disaster warning standard."
     };
@@ -48,6 +48,7 @@ function normalizeWeather(weather = {}) {
         updateTime: weather.updateTime || null,
         timezone: weather.timezone || null,
         coordinates: weather.coordinates || null,
+        available: weather.status !== "unavailable" && weather.cacheStatus !== "unavailable",
         forecast: {
             dailyPrecipitation: Math.max(0, toNumber(forecast.dailyPrecipitation, weather.precipitation || 0)),
             maxTemperature: toNumber(forecast.maxTemperature, weather.temperature || 0),
@@ -99,6 +100,7 @@ function buildFactorValues(input, weather, hazardContext) {
     const earthquakeAvailable = hazardContext.earthquakes.status === "ok";
     const fireHotspotsAvailable = hazardContext.fireHotspots.status === "ok";
     const floodForecastAvailable = hazardContext.floodForecast.status === "ok";
+    const weatherStatus = dataStatus(weather.available, "Open-Meteo weather data is unavailable for this request.");
     const dryness = calculateDrynessIndex({
         temperature: analysisTemperature,
         humidity: weather.humidity,
@@ -108,15 +110,15 @@ function buildFactorValues(input, weather, hazardContext) {
     });
 
     return {
-        rain: metricValue(weather.rain),
-        dailyPrecipitation: metricValue(dailyPrecipitation),
-        precipitationDeficit: metricValue(clamp(100 - dailyPrecipitation * 8, 0, 100)),
-        windSpeed: metricValue(Math.max(weather.windSpeed, weather.forecast.maxWindSpeed)),
-        windGusts: metricValue(windGusts),
-        weatherCode: metricValue(Math.max(weather.weatherCode, weather.forecast.weatherCode || 0)),
-        temperature: metricValue(analysisTemperature),
-        humidity: metricValue(weather.humidity),
-        dryness: metricValue(dryness),
+        rain: metricValue(weather.rain, weatherStatus),
+        dailyPrecipitation: metricValue(dailyPrecipitation, weatherStatus),
+        precipitationDeficit: metricValue(clamp(100 - dailyPrecipitation * 8, 0, 100), weatherStatus),
+        windSpeed: metricValue(Math.max(weather.windSpeed, weather.forecast.maxWindSpeed), weatherStatus),
+        windGusts: metricValue(windGusts, weatherStatus),
+        weatherCode: metricValue(Math.max(weather.weatherCode, weather.forecast.weatherCode || 0), weatherStatus),
+        temperature: metricValue(analysisTemperature, weatherStatus),
+        humidity: metricValue(weather.humidity, weatherStatus),
+        dryness: metricValue(dryness, weatherStatus),
         soilMoisture: metricValue(input.sensor.soilMoisture),
         soilDryness: metricValue(clamp(100 - input.sensor.soilMoisture, 0, 100)),
         slopeRisk: enumValue(input.terrain.slopeRisk),
@@ -293,11 +295,15 @@ function buildExplanation(disasterLabel, level, majorContributors) {
     return `${disasterLabel} risk is classified as ${level}. The largest contributors are ${names}.`;
 }
 
-function buildDataQuality(hazardContext, disasterType) {
+function buildDataQuality(hazardContext, disasterType, weatherAvailable) {
     const notes = [
         "Weather and forecast values come from Open-Meteo when location coordinates are supplied.",
         "Operational, historical, exposure, and field-report values are operator inputs for prototype testing."
     ];
+
+    if (!weatherAvailable) {
+        notes.push("Open-Meteo weather data was unavailable; weather-based factors were excluded from this score.");
+    }
 
     if (disasterType === "earthquake") {
         notes.push(`Earthquake context status: ${hazardContext.earthquakes.status}.`);

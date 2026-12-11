@@ -14,7 +14,9 @@ This module is backend-first. The frontend is only a tester for Rudra's backend 
 
 Missing external API data is not replaced with fake values. API-backed factors are marked `UNAVAILABLE` and receive `0` contribution when the external source is unavailable or not configured.
 
-Weather responses include `cacheStatus` (`miss` for a fresh upstream result, `hit` for a cached result). Successful results are cached in process memory for up to 10 minutes per exact coordinate pair. Open-Meteo rate limits are returned as HTTP 429 with a retry hint; wait before retrying.
+Weather responses include `cacheStatus` (`miss` for a fresh upstream result, `hit` for a fresh cached result, or `stale` when a saved result is used during an Open-Meteo HTTP 429). Fresh results are cached in process memory for 10 minutes per exact coordinate pair; a saved result can be used as a rate-limit fallback for up to 7 days and includes `staleAgeSeconds`. When no eligible saved result exists, the API returns HTTP 429 with `Retry-After` and a readable retry estimate.
+
+If Open-Meteo returns HTTP 429 during `POST /api/risk/analyze` and no saved weather is available, the endpoint still returns a partial risk estimate. Its weather object has `cacheStatus: "unavailable"`, and weather-derived factors are marked unavailable and excluded from the score. `GET /api/weather` continues to return HTTP 429 in this case.
 
 USGS earthquake, Open-Meteo flood, and NASA FIRMS hazard context is also cached in process memory for up to 10 minutes per exact coordinate pair and disaster type. Concurrent requests for the same hazard context share one set of upstream requests. Updating API keys clears the hazard cache.
 
@@ -24,7 +26,7 @@ USGS earthquake, Open-Meteo flood, and NASA FIRMS hazard context is also cached 
 - `GET /api/usage/daily-searches` reports the current caller's usage without consuming a search.
 - Analysis responses include `X-Daily-Search-Limit`, `X-Daily-Search-Used`, `X-Daily-Search-Remaining`, and `X-Daily-Search-Reset` headers. The sixteenth request returns HTTP 429 and a `Retry-After` header.
 - The storage file retains HMACs of IP addresses, not raw IP addresses, and only the active UTC day's counters. Local development uses `.data/daily-search-limits.json`.
-- For Render, set `HOST=0.0.0.0` and `TRUST_PROXY_HOPS=1`, attach a persistent disk mounted at `/var/data`, and set `DAILY_LIMIT_STORAGE_PATH=/var/data/daily-search-limits.json`. Run only one service instance. Without persistent storage, redeploys or restarts can reset the quota. This file-backed limiter is not shared between multiple instances.
+- For Render, the server binds to `0.0.0.0` when Render's `RENDER` environment variable is present. Set `TRUST_PROXY_HOPS=1`, attach a persistent disk mounted at `/var/data`, and set `DAILY_LIMIT_STORAGE_PATH=/var/data/daily-search-limits.json`. Run only one service instance. Without persistent storage, redeploys or restarts can reset the quota. This file-backed limiter is not shared between multiple instances.
 - Since there are no user accounts, the IP address is an approximation of a user. Users behind the same public NAT share a limit; users can use different networks to obtain different IP-based quotas.
 
 ## Local API Key Settings
